@@ -231,6 +231,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
   const ytStateRef = useRef<number>(-1);
   // True when the user paused the video themselves via the YouTube controls
   const ytUserPausedRef = useRef(false);
+  // Whether music has really played with sound at least once (so resuming is allowed by the browser)
+  const hasPlayedRef = useRef(false);
+  // True when the user paused the native audio with our own Pause button
+  const audioUserPausedRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+
+  // Resume immediately (and re-check shortly after) when the browser pauses the music on its own
+  const schedulePauseRecovery = () => {
+    [150, 600, 1500].forEach((ms) =>
+      setTimeout(() => resumeIfStoppedRef.current(null, true), ms)
+    );
+  };
 
   // Listen to state reports from the YouTube iframe so we know if the music actually stopped
   useEffect(() => {
@@ -251,10 +264,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
       ytStateRef.current = state;
       if (state === 1) {
         ytUserPausedRef.current = false;
+        hasPlayedRef.current = true;
         setIsPlaying(true);
       } else if (state === 2) {
-        // Focus inside the iframe means the user clicked YouTube's own pause button
-        ytUserPausedRef.current = document.activeElement === ytIframeRef.current;
+        // Only a real user pause if the popup (with YouTube controls) is open AND focus is inside the iframe.
+        // Otherwise it was the browser pausing it (e.g. while opening/closing photos) -> auto-resume.
+        ytUserPausedRef.current = isOpenRef.current && document.activeElement === ytIframeRef.current;
+        schedulePauseRecovery();
         setIsPlaying(false);
       }
     };
@@ -278,22 +294,43 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
   };
 
   // Latest-closure ref so the global listener below never goes stale
-  const resumeIfStoppedRef = useRef<(target: EventTarget | null) => void>(() => {});
-  resumeIfStoppedRef.current = (target) => {
+  const resumeIfStoppedRef = useRef<(target: EventTarget | null, automatic?: boolean) => void>(() => {});
+  resumeIfStoppedRef.current = (target, automatic = false) => {
     if (!activeTrack) return;
     // Ignore interactions with the music player UI itself
     if (target instanceof Node && containerRef.current?.contains(target)) return;
+    // Without a user gesture, only resume music that has already played (browser autoplay rules)
+    if (automatic && !hasPlayedRef.current) return;
 
     if (activeTrack.type === 'youtube') {
       const state = ytStateRef.current;
       if (state === 1 || state === 3 || ytUserPausedRef.current) return;
       triggerPlayMusic();
     } else if (activeTrack.type === 'audio') {
-      if (audioRef.current && audioRef.current.paused && isPlaying) triggerPlayMusic();
-    } else if (!isPlaying) {
+      if (audioRef.current && audioRef.current.paused && !audioUserPausedRef.current) triggerPlayMusic();
+    } else if (!automatic && !isPlaying) {
       triggerPlayMusic();
     }
   };
+
+  // Watchdog: every 2s, bring the music back if the browser paused it (no tap needed)
+  useEffect(() => {
+    if (!activeTrack || (activeTrack.type !== 'youtube' && activeTrack.type !== 'audio')) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return; // don't fight the browser when the tab is hidden
+      resumeIfStoppedRef.current(null, true);
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [activeTrack]);
+
+  // Resume as soon as the tab/app comes back to the foreground
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') schedulePauseRecovery();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
   // Global user interaction listener: start music on first touch/click, and resume it on any later
   // touch/click if the browser stopped it (e.g. while opening photos). Not `once`, so it keeps working.
@@ -379,6 +416,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
   };
 
   const handleStop = () => {
+    audioUserPausedRef.current = true;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -393,9 +431,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
 
     if (activeTrack.type === 'audio' && audioRef.current) {
       if (isPlaying) {
+        audioUserPausedRef.current = true;
         audioRef.current.pause();
         setIsPlaying(false);
       } else {
+        audioUserPausedRef.current = false;
         audioRef.current.play().then(() => setIsPlaying(true)).catch(console.error);
       }
     } else {
@@ -409,8 +449,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
       <audio
         ref={audioRef}
         loop
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPlay={() => {
+          hasPlayedRef.current = true;
+          audioUserPausedRef.current = false;
+          setIsPlaying(true);
+        }}
+        onPause={() => {
+          setIsPlaying(false);
+          // Paused by the browser, not by our Pause/Stop button -> bring it back
+          if (!audioUserPausedRef.current) schedulePauseRecovery();
+        }}
         onError={() => setErrorMsg('Không thể phát tệp âm thanh này')}
       />
 
