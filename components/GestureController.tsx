@@ -756,28 +756,36 @@ export const GestureController: React.FC<GestureControllerProps> = ({
         Hidden video and canvas in background.
         Clean top-right bar with LanguageToggle and MusicPlayer.
       */}
-      {isMobile ? (
+      {isMobile && (
         <>
           <video ref={videoRef} autoPlay playsInline muted className="hidden" />
           <canvas ref={canvasRef} className="hidden" />
-
-          <div className="fixed top-3 right-3 z-50 flex items-center gap-1.5 pointer-events-auto select-none">
-            <LanguageToggle />
-            <MusicPlayer track={currentMusic} onTrackChange={onMusicChange} />
-          </div>
         </>
-      ) : (
-        /* 
+      )}
+
+      {/*
+        IMPORTANT: MusicPlayer must stay at the SAME position in the React tree on both mobile & desktop.
+        If it lived in two different branches, any isMobile flip (window resize, DevTools, rotation)
+        would unmount it and destroy the YouTube iframe -> music stops.
+      */}
+      <div
+        className={
+          isMobile
+            ? 'fixed top-3 right-3 z-50 flex items-center gap-1.5 pointer-events-auto select-none'
+            : 'fixed top-6 right-6 md:right-8 z-50 flex items-start gap-2.5 pointer-events-none select-none'
+        }
+      >
+        <div className={isMobile ? 'flex items-center gap-1.5' : 'pointer-events-auto flex items-center gap-2'}>
+          <LanguageToggle />
+          <MusicPlayer track={currentMusic} onTrackChange={onMusicChange} />
+        </div>
+
+        {/*
           DESKTOP WEB RENDERING:
           Full interactive camera station with AR Face Filters,
           Hand Skeleton visualizer, and minimizable camera box!
-        */
-        <div className="fixed top-6 right-6 md:right-8 z-50 flex items-start gap-2.5 pointer-events-none select-none">
-          <div className="pointer-events-auto flex items-center gap-2">
-            <LanguageToggle />
-            <MusicPlayer track={currentMusic} onTrackChange={onMusicChange} />
-          </div>
-
+        */}
+        {!isMobile && (
           <div className="pointer-events-auto flex flex-col items-end relative">
             {isCameraMinimized && (
               <button
@@ -924,8 +932,8 @@ export const GestureController: React.FC<GestureControllerProps> = ({
               </div>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </>
   );
 };

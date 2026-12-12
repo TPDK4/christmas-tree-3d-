@@ -130,34 +130,24 @@ const photo5Svg = `<g transform="scale(3)">
 
 export const DEFAULT_CHRISTMAS_PHOTOS: PhotoInfo[] = [
   {
-    url: '/photos/1.jpg',
+    url: '/photos/6.jpg',
     title: 'Merry Christmas',
     desc: 'Merry Christmas'
   },
   {
-    url: '/photos/2.jpg',
+    url: '/photos/7.jpg',
     title: 'Merry Christmas',
     desc: 'Merry Christmas'
   },
   {
-    url: '/photos/3.jpg',
-    title: 'Merry Christmas',
-    desc: 'Merry Christmas'
-  },
-  {
-    url: '/photos/4.jpg',
-    title: 'Merry Christmas',
-    desc: 'Merry Christmas'
-  },
-  {
-    url: '/photos/5.jpg',
+    url: '/photos/8.jpg',
     title: 'Merry Christmas',
     desc: 'Merry Christmas'
   }
 ];
 
 /**
- * Get photo info for index 1..5:
+ * Get photo info for index 1..N:
  * Returns the photo at slot (index - 1).
  */
 export function getPhotoByIndex(index: number, uploadedPhotos: string[]): PhotoInfo {

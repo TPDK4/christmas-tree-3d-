@@ -227,23 +227,88 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
     }
   }, [track]);
 
-  // Global user interaction listener to unmute & start music on first touch/click
+  // Real YouTube player state (-1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued)
+  const ytStateRef = useRef<number>(-1);
+  // True when the user paused the video themselves via the YouTube controls
+  const ytUserPausedRef = useRef(false);
+
+  // Listen to state reports from the YouTube iframe so we know if the music actually stopped
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      // Only accept messages coming from our own YouTube iframe
+      if (!ytIframeRef.current || event.source !== ytIframeRef.current?.contentWindow) return;
+      let data: any;
+      try {
+        data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+      } catch {
+        return;
+      }
+      let state: number | undefined;
+      if (data?.event === 'onStateChange' && typeof data.info === 'number') state = data.info;
+      else if (data?.event === 'infoDelivery' && typeof data.info?.playerState === 'number') state = data.info.playerState;
+      if (state === undefined || state === ytStateRef.current) return;
+
+      ytStateRef.current = state;
+      if (state === 1) {
+        ytUserPausedRef.current = false;
+        setIsPlaying(true);
+      } else if (state === 2) {
+        // Focus inside the iframe means the user clicked YouTube's own pause button
+        ytUserPausedRef.current = document.activeElement === ytIframeRef.current;
+        setIsPlaying(false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  // Handshake so the YouTube iframe starts sending state updates (retry: the player may not be ready on load)
+  const handleYtIframeLoad = () => {
+    ytStateRef.current = -1;
+    ytUserPausedRef.current = false;
+    const subscribe = () => {
+      const win = ytIframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(JSON.stringify({ event: 'listening', id: 'xmas-music', channel: 'widget' }), '*');
+      win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*');
+    };
+    subscribe();
+    setTimeout(subscribe, 600);
+    setTimeout(subscribe, 1800);
+  };
+
+  // Latest-closure ref so the global listener below never goes stale
+  const resumeIfStoppedRef = useRef<(target: EventTarget | null) => void>(() => {});
+  resumeIfStoppedRef.current = (target) => {
+    if (!activeTrack) return;
+    // Ignore interactions with the music player UI itself
+    if (target instanceof Node && containerRef.current?.contains(target)) return;
+
+    if (activeTrack.type === 'youtube') {
+      const state = ytStateRef.current;
+      if (state === 1 || state === 3 || ytUserPausedRef.current) return;
+      triggerPlayMusic();
+    } else if (activeTrack.type === 'audio') {
+      if (audioRef.current && audioRef.current.paused && isPlaying) triggerPlayMusic();
+    } else if (!isPlaying) {
+      triggerPlayMusic();
+    }
+  };
+
+  // Global user interaction listener: start music on first touch/click, and resume it on any later
+  // touch/click if the browser stopped it (e.g. while opening photos). Not `once`, so it keeps working.
   useEffect(() => {
     if (!activeTrack) return;
 
-    const onUserInteraction = () => {
-      triggerPlayMusic();
-    };
+    const onUserInteraction = (e: Event) => resumeIfStoppedRef.current(e.target);
 
-    window.addEventListener('click', onUserInteraction, { once: true });
-    window.addEventListener('touchstart', onUserInteraction, { once: true });
-    window.addEventListener('pointerdown', onUserInteraction, { once: true });
-    window.addEventListener('keydown', onUserInteraction, { once: true });
+    window.addEventListener('pointerdown', onUserInteraction);
+    window.addEventListener('touchstart', onUserInteraction);
+    window.addEventListener('keydown', onUserInteraction);
 
     return () => {
-      window.removeEventListener('click', onUserInteraction);
-      window.removeEventListener('touchstart', onUserInteraction);
       window.removeEventListener('pointerdown', onUserInteraction);
+      window.removeEventListener('touchstart', onUserInteraction);
       window.removeEventListener('keydown', onUserInteraction);
     };
   }, [activeTrack]);
@@ -520,6 +585,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ track, onTrackChange }
               <div className="relative w-full aspect-video rounded-md overflow-hidden border border-[#D4AF37]/40 shadow-md">
                 <iframe
                   ref={ytIframeRef}
+                  onLoad={handleYtIframeLoad}
                   src={getYouTubeEmbedUrl(activeTrack)}
                   title="YouTube Player"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
